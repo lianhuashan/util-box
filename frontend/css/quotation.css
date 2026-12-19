@@ -143,3 +143,15 @@
   .quotation-table-footer span:last-child { display: none; }
   .quotation-privacy { align-items: flex-start; line-height: 1.6; text-align: center; }
 }
+
+.product-photo-edit { position: relative; padding: 0; border: 0; background: transparent; }
+.product-photo-edit .product-thumbnail { cursor: pointer; }
+.product-photo-edit > span { position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); padding: 2px 4px; border-radius: 3px; background: rgba(27,41,36,.82); color: #fff; font-size: 7px; white-space: nowrap; opacity: 0; transition: opacity .15s; }
+.product-photo-edit:hover > span { opacity: 1; }
+.logo-editor-dialog { width: min(600px, calc(100vw - 28px)); }
+.logo-canvas-wrap { max-height: 52vh; display: flex; align-items: center; justify-content: center; margin: 20px 0 13px; overflow: auto; border: 1px solid #e1e8e4; border-radius: 9px; background: #f3f5f4; }
+#logoEditorCanvas { display: block; max-width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+.brush-settings { display: flex; align-items: center; gap: 10px; color: #74867b; font-size: 10px; }
+.brush-settings input { flex: 1; }
+.brush-settings button { padding: 5px 8px; border: 1px solid #dbe4df; border-radius: 5px; background: #fff; color: #687b70; font-size: 9px; }
+.logo-editor-status { margin: 12px 0 16px; color: #8a9991; font-size: 9px; line-height: 1.6; }

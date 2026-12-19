@@ -26,6 +26,7 @@ function showQuotationPage() {
   $('#breadcrumbTitle').textContent = '报价型号尺寸查询';
   setSidebarOpen(false);
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  setTimeout(testApiConnection, 100);
 }
 
 $('#quotationNav').addEventListener('click', showQuotationPage);
@@ -215,7 +216,30 @@ function renderQuotationPreview() {
       image.src = result.photo.dataUrl;
       image.alt = item.oe;
       image.loading = 'lazy';
-      photoCell.appendChild(image);
+      const editButton = document.createElement('button');
+      editButton.className = 'product-photo-edit';
+      editButton.title = '涂抹并清理滤芯上的商标';
+      editButton.appendChild(image);
+      const editLabel = document.createElement('span');
+      editLabel.textContent = '去商标';
+      editButton.appendChild(editLabel);
+      editButton.addEventListener('click', async () => {
+        try {
+          if (typeof window.openLogoEditor !== 'function') throw new Error('商标修复模块尚未加载，请稍后重试');
+          await window.openLogoEditor({
+            dataUrl: item.result.photo.dataUrl,
+            onApply: async (repairedPhoto) => {
+              item.result.photo.dataUrl = repairedPhoto;
+              item.result.photo.cleaned = true;
+              quoteState.processedWorkbook = await buildQuotationWorkbook();
+              renderQuotationPreview();
+            }
+          });
+        } catch (error) {
+          showToast(error.message || '商标修复窗口打开失败');
+        }
+      });
+      photoCell.appendChild(editButton);
     } else {
       photoCell.innerHTML = '<span class="photo-empty">—</span>';
     }
@@ -234,6 +258,9 @@ function renderQuotationPreview() {
     } else if (!result || !result.found) {
       status.textContent = '未找到';
       status.classList.add('unmatched');
+    } else if (item.photoError) {
+      status.textContent = item.photoError;
+      status.classList.add('no-photo');
     } else {
       status.textContent = result.sourceName;
       status.classList.add('matched');
@@ -343,15 +370,168 @@ async function convertImageToPng(blob) {
     canvas.getContext('2d').drawImage(image, 0, 0);
     const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!png) throw new Error('图片转换失败');
-    return { buffer: await png.arrayBuffer(), extension: 'png' };
+    return { buffer: await png.arrayBuffer(), extension: 'png', dataUrl: canvas.toDataURL('image/png') };
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-async function preparePhoto(dataUrl) {
-  const photo = dataUrlToPhoto(dataUrl);
-  if (['png', 'jpeg', 'gif'].includes(photo.extension)) return photo;
+async function conservativeCleanProductPhoto(dataUrl, source) {
+  const image = new Image();
+  await new Promise((resolve, reject) => {
+    image.onload = resolve;
+    image.onerror = () => reject(new Error('产品图片读取失败'));
+    image.src = dataUrl;
+  });
+  const scale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(image, 0, 0, width, height);
+  const imageData = context.getImageData(0, 0, width, height);
+  const pixels = imageData.data;
+  const backgroundSamples = [
+    [width - 5, 5],
+    [5, height - 5],
+    [width - 5, height - 5],
+    [Math.round(width / 2), 5]
+  ].map(([x, y]) => {
+    const index = (y * width + x) * 4;
+    return [pixels[index], pixels[index + 1], pixels[index + 2]];
+  });
+  const background = backgroundSamples.reduce((sum, color) => sum.map((value, index) => value + color[index] / backgroundSamples.length), [0, 0, 0]);
+
+  if (source === 'qinzhu') {
+    for (let y = 0; y < Math.round(height * 0.25); y++) {
+      for (let x = 0; x < Math.round(width * 0.34); x++) {
+        const index = (y * width + x) * 4;
+        pixels[index] = Math.round(background[0]);
+        pixels[index + 1] = Math.round(background[1]);
+        pixels[index + 2] = Math.round(background[2]);
+      }
+    }
+    context.putImageData(imageData, 0, 0);
+    return canvas.toDataURL('image/png');
+  }
+
+  const threshold = 34;
+  const visited = new Uint8Array(width * height);
+  const queue = new Int32Array(width * height);
+  let head = 0;
+  let tail = 0;
+  const enqueue = (x, y) => {
+    const position = y * width + x;
+    if (visited[position]) return;
+    const index = position * 4;
+    const distance = Math.sqrt(
+      (pixels[index] - background[0]) ** 2 +
+      (pixels[index + 1] - background[1]) ** 2 +
+      (pixels[index + 2] - background[2]) ** 2
+    );
+    if (Math.min(pixels[index], pixels[index + 1], pixels[index + 2]) < 155 || distance > threshold) return;
+    visited[position] = 1;
+    queue[tail++] = position;
+  };
+
+  for (let x = 0; x < width; x++) {
+    enqueue(x, 0);
+    enqueue(x, height - 1);
+  }
+  for (let y = 1; y < height - 1; y++) {
+    enqueue(0, y);
+    enqueue(width - 1, y);
+  }
+  while (head < tail) {
+    const position = queue[head++];
+    const x = position % width;
+    const y = Math.floor(position / width);
+    const index = position * 4;
+    pixels[index] = 255;
+    pixels[index + 1] = 255;
+    pixels[index + 2] = 255;
+    if (x > 0) enqueue(x - 1, y);
+    if (x < width - 1) enqueue(x + 1, y);
+    if (y > 0) enqueue(x, y - 1);
+    if (y < height - 1) enqueue(x, y + 1);
+  }
+  context.putImageData(imageData, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
+async function cleanProductPhoto(dataUrl, source) {
+  try {
+    const { removeBackground } = await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm');
+    const resultBlob = await removeBackground(dataUrl, {
+      device: 'gpu',
+      model: 'isnet_quint8',
+      output: { format: 'image/png', type: 'foreground' }
+    });
+    const url = URL.createObjectURL(resultBlob);
+    try {
+      const image = new Image();
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error('AI 图片读取失败'));
+        image.src = url;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+      for (let index = 3; index < imageData.data.length; index += 4) {
+        const alpha = imageData.data[index];
+        imageData.data[index] = alpha < 205 ? 0 : alpha > 240 ? 255 : ((alpha - 205) / 35) * 255;
+      }
+      const visited = new Uint8Array(canvas.width * canvas.height);
+      const minimumArea = Math.max(120, canvas.width * canvas.height * 0.002);
+      for (let start = 0; start < visited.length; start++) {
+        if (visited[start] || !imageData.data[start * 4 + 3]) continue;
+        const queue = [start];
+        const component = [];
+        visited[start] = 1;
+        for (let head = 0; head < queue.length; head++) {
+          const position = queue[head];
+          component.push(position);
+          const x = position % canvas.width;
+          const y = Math.floor(position / canvas.width);
+          const neighbors = [];
+          if (x > 0) neighbors.push(position - 1);
+          if (x < canvas.width - 1) neighbors.push(position + 1);
+          if (y > 0) neighbors.push(position - canvas.width);
+          if (y < canvas.height - 1) neighbors.push(position + canvas.width);
+          neighbors.forEach((neighbor) => {
+            if (!visited[neighbor] && imageData.data[neighbor * 4 + 3]) {
+              visited[neighbor] = 1;
+              queue.push(neighbor);
+            }
+          });
+        }
+        if (component.length < minimumArea) component.forEach((position) => imageData.data[position * 4 + 3] = 0);
+      }
+      context.putImageData(imageData, 0, 0);
+      context.globalCompositeOperation = 'destination-over';
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.globalCompositeOperation = 'source-over';
+      if (source === 'qinzhu') context.fillRect(0, 0, canvas.width * 0.34, canvas.height * 0.25);
+      return canvas.toDataURL('image/png');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch (error) {
+    return conservativeCleanProductPhoto(dataUrl, source);
+  }
+}
+
+async function preparePhoto(dataUrl, source, skipClean = false) {
+  const cleanedDataUrl = skipClean ? dataUrl : await cleanProductPhoto(dataUrl, source);
+  const photo = dataUrlToPhoto(cleanedDataUrl);
+  if (['png', 'jpeg', 'gif'].includes(photo.extension)) return { ...photo, dataUrl: cleanedDataUrl };
   return convertImageToPng(new Blob([photo.buffer], { type: `image/${photo.extension}` }));
 }
 
@@ -458,7 +638,9 @@ async function buildQuotationWorkbook() {
 
     if (result && result.found && result.photo && result.photo.dataUrl) {
       try {
-        const photo = await preparePhoto(result.photo.dataUrl);
+        const photo = await preparePhoto(result.photo.dataUrl, result.source, result.photo.cleaned);
+        result.photo.dataUrl = photo.dataUrl;
+        result.photo.cleaned = true;
         const imageId = workbook.addImage({ buffer: photo.buffer, extension: photo.extension });
         worksheet.addImage(imageId, {
           tl: { col: columns.photo - 1 + 0.12, row: rowNumber - 1 + 0.1 },
@@ -466,7 +648,7 @@ async function buildQuotationWorkbook() {
           editAs: 'oneCell'
         });
       } catch (error) {
-        item.photoError = true;
+        item.photoError = error.message || '产品图片处理失败';
       }
     }
   }

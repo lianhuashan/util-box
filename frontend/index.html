@@ -267,6 +267,17 @@
     </form>
   </dialog>
 
+  <dialog id="logoEditorDialog" class="logo-editor-dialog">
+    <button class="dialog-close" id="closeLogoEditor" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+    <span class="dialog-icon"><svg><use href="#i-image"/></svg></span>
+    <h2>清理滤芯上的商标</h2>
+    <p class="dialog-intro">用画笔涂抹商标或 Logo，AI 会修复所选区域并更新报价单。</p>
+    <div class="logo-canvas-wrap"><canvas id="logoEditorCanvas"></canvas></div>
+    <div class="brush-settings"><label for="brushSize">画笔大小</label><input id="brushSize" type="range" min="8" max="70" value="30"><output id="brushSizeValue">30 px</output><button id="clearLogoMask">清除涂抹</button></div>
+    <p class="logo-editor-status" id="logoEditorStatus">涂抹需要移除的区域，可多次涂抹。</p>
+    <button class="exchange-submit" id="applyLogoRepair">AI 修复并更新</button>
+  </dialog>
+
   <dialog id="guideDialog">
     <button class="dialog-close" id="closeGuide" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
     <span class="dialog-icon"><svg><use href="#i-image"/></svg></span>
@@ -280,5 +291,6 @@
   <script src="vendor/exceljs.min.js"></script>
   <script src="js/quotation.js"></script>
   <script type="module" src="js/pdf-quote.js"></script>
+  <script src="js/logo-editor.js"></script>
 </body>
 </html>
